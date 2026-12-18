@@ -296,6 +296,9 @@
         });
 
         document.getElementById('btnSubmitForm').innerText = isDirect ? "Save Direct Stock Adjustment (IN/OUT)" : "Save Rework Gate In";
+        if (isDirect) {
+            document.getElementById('bomBreakdownContainer').style.display = 'none';
+        }
     }
 
     database.ref('systemMasterCatalogFlat').on('value', (snapshot) => {
@@ -354,9 +357,10 @@
                 </select>
             </td>
             <td class="td-adj-type" style="display:${isDirect ? 'table-cell' : 'none'};">
-                <select class="adj-type-select ${savedAdjType==='OUT'?'type-out':'type-in'}" onchange="this.className='adj-type-select ' + (this.value==='OUT'?'type-out':'type-in')">
+                <select class="adj-type-select ${savedAdjType==='OUT'?'type-out':'type-in'}" onchange="this.className='adj-type-select ' + (this.value==='OUT'?'type-out':(this.value==='IN'?'type-in':''))">
                     <option value="IN" ${savedAdjType==='IN'?'selected':''}>IN (+)</option>
                     <option value="OUT" ${savedAdjType==='OUT'?'selected':''}>OUT (-)</option>
+                    <option value="NORMAL" ${savedAdjType==='NORMAL'?'selected':''}>NORMAL (No Stock Change)</option>
                 </select>
             </td>
             <td class="search-container">
@@ -481,6 +485,12 @@
     // 📦 RENDER SELECTIVE BOM CHECKLIST (ACCESSORIES)
     function renderBOMComponentsChecklist(bomCleanKey, tr) {
         const container = document.getElementById('bomBreakdownContainer');
+        // Direct stock means stock of the selected item itself (including BOM main model),
+        // not automatic adjustment of its BOM components.
+        if (document.getElementById('isDirectStock').checked) {
+            container.style.display = 'none';
+            return;
+        }
         const tbody = document.getElementById('bomBreakdownBody');
         let bomData = parsedBOMMap[bomCleanKey];
         
@@ -623,7 +633,7 @@
                         let cCode = chk.getAttribute('data-code');
                         let cName = chk.getAttribute('data-name');
                         let cQty = parseFloat(document.getElementById(`qty_bom_${idx}`).value) || 1;
-                        let finalQty = (adjType === 'OUT') ? -Math.abs(cQty) : Math.abs(cQty);
+                        let finalQty = (adjType === 'OUT') ? -Math.abs(cQty) : (adjType === 'NORMAL' ? 0 : Math.abs(cQty));
 
                         items.push({
                             pool: pool,
@@ -649,7 +659,7 @@
                     return;
                 }
 
-                let finalQty = (adjType === 'OUT') ? -Math.abs(rawQty) : Math.abs(rawQty);
+                let finalQty = (adjType === 'OUT') ? -Math.abs(rawQty) : (adjType === 'NORMAL' ? 0 : Math.abs(rawQty));
 
                 items.push({ 
                     pool: pool,
@@ -787,9 +797,10 @@
                     </select>
                 </td>
                 <td class="td-adj-type" style="display:${isDirect ? 'table-cell' : 'none'};">
-                    <select class="adj-type-select ${adjTypeVal==='OUT'?'type-out':'type-in'}" onchange="this.className='adj-type-select ' + (this.value==='OUT'?'type-out':'type-in')">
+                    <select class="adj-type-select ${adjTypeVal==='OUT'?'type-out':(adjTypeVal==='IN'?'type-in':'')}" onchange="this.className='adj-type-select ' + (this.value==='OUT'?'type-out':(this.value==='IN'?'type-in':''))">
                         <option value="IN" ${adjTypeVal==='IN'?'selected':''}>IN (+)</option>
                         <option value="OUT" ${adjTypeVal==='OUT'?'selected':''}>OUT (-)</option>
+                        <option value="NORMAL" ${adjTypeVal==='NORMAL'?'selected':''}>NORMAL (No Stock Change)</option>
                     </select>
                 </td>
                 <td class="search-container">
