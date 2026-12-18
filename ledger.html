@@ -89,7 +89,7 @@
 
     <!-- 1. PO WISE TAB -->
     <div id="poTab" class="ledger-tab-view">
-        <h4 style="margin:5px 0; color:#1e3a8a;">📋 PO Order Tracking (Ordered vs Received vs Pending Balance)</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#1e3a8a;">📋 PO Order Tracking (Ordered vs Received vs Pending Balance)</h4><button type="button" class="btn-excel" onclick="exportLedgerExcel('poLedgerBody', 'PO_Vendor_Status')">⬇ Download Excel</button></div>
         <div class="table-responsive">
             <table class="stock-table">
                 <thead>
@@ -109,7 +109,7 @@
 
     <!-- 2. FRESH STOCK TAB -->
     <div id="freshTab" class="ledger-tab-view" style="display: none;">
-        <h4 style="margin:5px 0; color:#15803d;">📦 Fresh Stock Ledger (Inward - Gate Out - Direct Adj = Live Stock)</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#15803d;">📦 Fresh Stock Ledger (Inward - Gate Out - Direct Adj = Live Stock)</h4><button type="button" class="btn-excel" onclick="exportLedgerExcel('freshLedgerBody', 'Fresh_Stock_Ledger')">⬇ Download Excel</button></div>
         <div class="table-responsive">
             <table class="stock-table">
                 <thead>
@@ -132,7 +132,7 @@
 
     <!-- 3. REWORK POOL TAB -->
     <div id="reworkTab" class="ledger-tab-view" style="display: none;">
-        <h4 style="margin:5px 0; color:#a16207;">🛠️ Rework Pool Ledger (Rework Gate In - Rework Out = Balance)</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#a16207;">🛠️ Rework Pool Ledger (Rework Gate In - Rework Out = Balance)</h4><button type="button" class="btn-excel" onclick="exportLedgerExcel('reworkLedgerBody', 'Rework_Stock_Ledger')">⬇ Download Excel</button></div>
         <div class="table-responsive">
             <table class="stock-table">
                 <thead>
@@ -198,6 +198,26 @@
         productionData = snap.val() || {};
         renderCurrentTab();
     });
+
+    // Export the currently rendered ledger rows (including the active search filter) to Excel-compatible .xls
+    function exportLedgerExcel(tbodyId, fileBaseName) {
+        const tbody = document.getElementById(tbodyId);
+        if (!tbody || !tbody.rows.length || (tbody.rows.length === 1 && /No .*Data Found|No PO Orders Found/i.test(tbody.innerText))) {
+            alert("Download ke liye koi stock record available nahi hai.");
+            return;
+        }
+        const table = tbody.closest("table");
+        const clone = table.cloneNode(true);
+        clone.querySelectorAll("input, button").forEach(el => el.closest("th, td")?.remove());
+        const html = `\ufeff<html><head><meta charset="UTF-8"></head><body>${clone.outerHTML}</body></html>`;
+        const blob = new Blob([html], { type: "application/vnd.ms-excel;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${fileBaseName}_${new Date().toISOString().slice(0,10)}.xls`;
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+    }
 
     function renderCurrentTab() {
         if(currentActiveTab === 'poTab') renderPOLedger();
