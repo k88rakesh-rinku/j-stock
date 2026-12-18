@@ -378,7 +378,9 @@
         let html = '';
         keys.forEach(k => {
             let item = freshMap[k];
-            let liveFresh = (item.freshIn - item.bomOut) + item.freshAdj;
+            let calculatedFresh = (item.freshIn - item.bomOut) + item.freshAdj;
+            // Display balance cannot go below zero; inward/outward history remains unchanged.
+            let liveFresh = Math.max(0, calculatedFresh);
             let adjText = item.freshAdj > 0 ? `+${item.freshAdj}` : `${item.freshAdj}`;
 
             html += `<tr>
@@ -390,7 +392,7 @@
                 <td>${item.freshIn} NOS</td>
                 <td style="color:#dc2626; font-weight:bold;">${item.bomOut} NOS</td>
                 <td style="font-weight:bold; ${item.freshAdj < 0 ? 'color:#dc2626;' : 'color:#16a34a;'}">${adjText} NOS</td>
-                <td><span class="badge-fresh" style="${liveFresh < 0 ? 'background:#fee2e2; color:#b91c1c;' : ''}">${liveFresh} NOS</span></td>
+                <td><span class="badge-fresh">${liveFresh} NOS</span></td>
             </tr>`;
         });
         tbody.innerHTML = html;
