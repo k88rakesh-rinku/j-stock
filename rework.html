@@ -485,12 +485,6 @@
     // 📦 RENDER SELECTIVE BOM CHECKLIST (ACCESSORIES)
     function renderBOMComponentsChecklist(bomCleanKey, tr) {
         const container = document.getElementById('bomBreakdownContainer');
-        // Direct stock means stock of the selected item itself (including BOM main model),
-        // not automatic adjustment of its BOM components.
-        if (document.getElementById('isDirectStock').checked) {
-            container.style.display = 'none';
-            return;
-        }
         const tbody = document.getElementById('bomBreakdownBody');
         let bomData = parsedBOMMap[bomCleanKey];
         
@@ -500,6 +494,13 @@
         }
 
         document.getElementById('bomBreakdownTitle').innerText = `📋 BOM Components Checklist for: ${bomData.mainCode} (${bomData.mainName || 'Assembly'})`;
+        const headRow = container.querySelector('thead tr');
+        const directMode = document.getElementById('isDirectStock').checked;
+        if (headRow) {
+            const oldAdjHead = headRow.querySelector('.th-bom-adj');
+            if (oldAdjHead) oldAdjHead.remove();
+            if (directMode) headRow.insertAdjacentHTML('beforeend', '<th class="th-bom-adj">IN / OUT / NORMAL</th>');
+        }
         tbody.innerHTML = '';
         
         let multiplier = parseFloat(tr.querySelector('.item-qty').value) || 1;
@@ -519,7 +520,8 @@
                     </td>
                     <td><code>${cCode}</code></td>
                     <td><b>${cName}</b> ${isCard ? '<span style="color:#16a34a; font-size:10px;">(CARD DETECTED)</span>' : ''}</td>
-                    <td><input type="number" id="qty_bom_${idx}" value="${totalQty}" style="width:70px; padding:4px;"></td>
+                    <td><input type="number" id="qty_bom_${idx}" value="${totalQty}" min="1" style="width:70px; padding:4px;"></td>
+                    ${document.getElementById('isDirectStock').checked ? `<td><select class="bom-adj-type" style="padding:5px; width:100%;"><option value="IN">IN (+)</option><option value="OUT">OUT (-)</option><option value="NORMAL">NORMAL</option></select></td>` : ''}
                 </tr>
             `;
         });
@@ -633,11 +635,13 @@
                         let cCode = chk.getAttribute('data-code');
                         let cName = chk.getAttribute('data-name');
                         let cQty = parseFloat(document.getElementById(`qty_bom_${idx}`).value) || 1;
-                        let finalQty = (adjType === 'OUT') ? -Math.abs(cQty) : (adjType === 'NORMAL' ? 0 : Math.abs(cQty));
+                        const partAdjEl = chk.closest('tr').querySelector('.bom-adj-type');
+                        const partAdjType = isDirectMode && partAdjEl ? partAdjEl.value : adjType;
+                        let finalQty = (partAdjType === 'OUT') ? -Math.abs(cQty) : (partAdjType === 'NORMAL' ? 0 : Math.abs(cQty));
 
                         items.push({
                             pool: pool,
-                            adjType: adjType,
+                            adjType: partAdjType,
                             itemShort: cCode,
                             itemName: cName,
                             qty: finalQty,
