@@ -166,6 +166,7 @@
     let freshData = {};
     let gateoutData = {};
     let reworkData = {};
+    let productionData = {};
 
     function switchLedgerTab(tabId, btn) {
         currentActiveTab = tabId;
@@ -183,13 +184,18 @@
         renderCurrentTab();
     });
 
-    db.ref('gateoutVouchers').on('value', (snap) => {
+    db.ref('gateoutStockData').on('value', (snap) => {
         gateoutData = snap.val() || {};
         renderCurrentTab();
     });
 
     db.ref('reworkStockVouchers').on('value', (snap) => {
         reworkData = snap.val() || {};
+        renderCurrentTab();
+    });
+
+    db.ref('productionVouchers').on('value', (snap) => {
+        productionData = snap.val() || {};
         renderCurrentTab();
     });
 
@@ -336,6 +342,22 @@
                         else rec.freshAdj += qty;
                     }
                 }
+            });
+        });
+
+        // 4. Production Completion: finished models are inward; BOM components are consumed.
+        Object.values(productionData).forEach(v => {
+            if (!v || v.cancelled) return;
+            const finishedCode = String(v.mainCode || '').trim().toUpperCase();
+            if (finishedCode) {
+                const rec = getRecord({ code: finishedCode, name: String(v.mainName || 'FINISHED GOODS').toUpperCase() });
+                if (rec) rec.freshIn += parseFloat(v.completedQty) || 0;
+            }
+            const components = Array.isArray(v.componentsConsumed) ? v.componentsConsumed : Object.values(v.componentsConsumed || {});
+            components.forEach(c => {
+                if (!c) return;
+                const rec = getRecord({ code: c.code, name: c.name || 'N/A' });
+                if (rec) rec.bomOut += parseFloat(c.qty) || 0;
             });
         });
 
