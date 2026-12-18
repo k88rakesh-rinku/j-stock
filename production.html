@@ -144,6 +144,7 @@
 
     let stockData = []; 
     let gateoutData = [];
+    let directAdjustmentData = [];
     let bomFormulaList = []; 
     let masterCatalog = JSON.parse(localStorage.getItem('systemMasterCatalog')) || {};
     let calculatedGridDataset = []; 
@@ -171,7 +172,17 @@
     database.ref('gateoutStockData').on('value', (snapshot) => {
         gateoutData = [];
         const data = snapshot.val();
-        if(data) { for(let key in data) { gateoutData.push({ fbKey: key, ...data[key] }); } }
+        if(data) {
+            for(let key in data) {
+                if(data[key]) gateoutData.push({ fbKey: key, ...data[key] });
+            }
+        }
+    });
+
+    // Direct Fresh Adjustments are stored in reworkStockVouchers,
+    // the same Firebase source used by the Master Ledger.
+    database.ref('reworkStockVouchers').on('value', (snapshot) => {
+        directAdjustmentData = safeConvertToArray(snapshot.val());
     });
 
     function autoFillProdModelName() {
@@ -185,32 +196,76 @@
     }
 
     function calculateLiveFreshStock(targetCode) {
-        let totalIn = 0; let totalOut = 0; let cleanedTarget = cleanStr(targetCode);
-        
+        let totalIn = 0;
+        let totalOut = 0;
+        let totalDirectAdjustment = 0;
+        const cleanedTarget = cleanStr(targetCode);
+
+        // 1. Fresh Inward
         stockData.forEach(v => {
             if(!v) return;
             let items = safeConvertToArray(v.gridItems);
-            if(items.length === 0 && v.modelCode) { items.push({ modelCode: v.modelCode, qty: v.qty || v.receiveQty || 0 }); }
-            items.forEach(item => { if(item && cleanStr(item.modelCode) === cleanedTarget) { totalIn += parseFloat(item.qty || item.receiveQty || 0); } });
-        });
-
-        gateoutData.forEach(g => {
-            if(!g) return;
-            let items = safeConvertToArray(g.gridItems);
-            items.forEach(item => { 
+            if(items.length === 0 && (v.modelCode || v.code || v.itemShort)) {
+                items.push({
+                    modelCode: v.modelCode || v.code || v.itemShort,
+                    qty: v.qty || v.receiveQty || v.quantity || 0
+                });
+            }
+            items.forEach(item => {
                 if(!item) return;
-                if(item.pool === 'FRESH' && cleanStr(item.code) === cleanedTarget) { totalOut += parseFloat(item.qty || 0); }
-                
-                let mainItemBOM = bomFormulaList.find(b => b && cleanStr(b.mainCode) === cleanStr(item.code));
-                if(mainItemBOM && mainItemBOM.accessories) {
-                    let accs = safeConvertToArray(mainItemBOM.accessories);
-                    accs.forEach(acc => {
-                        if(acc && cleanStr(acc.code) === cleanedTarget) { totalOut += (parseFloat(acc.qty) * parseFloat(item.qty || 0)); }
-                    });
+                const itemCode = item.modelCode || item.code || item.itemShort || item.itemCode;
+                if(cleanStr(itemCode) === cleanedTarget) {
+                    totalIn += parseFloat(item.receiveQty || item.qty || item.quantity || 0) || 0;
                 }
             });
         });
-        return (totalIn - totalOut);
+
+        // 2. Direct Fresh Adjustments (same source and sign rules as Master Ledger)
+        directAdjustmentData.forEach(v => {
+            if(!v) return;
+            let items = safeConvertToArray(v.gridItems || v.items || []);
+            items.forEach(item => {
+                if(!item || String(item.pool || 'REWORK').trim().toUpperCase() !== 'FRESH') return;
+                const itemCode = item.modelCode || item.code || item.itemShort || item.itemCode;
+                if(cleanStr(itemCode) !== cleanedTarget) return;
+
+                const rawQty = parseFloat(item.receiveQty || item.qty || item.quantity || 0) || 0;
+                const qty = Math.abs(rawQty);
+                const isOut = String(item.adjType || '').trim().toUpperCase() === 'OUT' || rawQty < 0;
+                totalDirectAdjustment += isOut ? -qty : qty;
+            });
+        });
+
+        // 3. Gate Out (gateout.html saves vouchers under gateoutStockData)
+        gateoutData.forEach(g => {
+            if(!g) return;
+            let items = safeConvertToArray(g.gridItems);
+            items.forEach(item => {
+                if(!item) return;
+                const itemCode = item.code || item.modelCode || item.itemShort || item.itemCode;
+                const itemQty = parseFloat(item.qty || item.quantity || 0) || 0;
+
+                if(String(item.pool || '').trim().toUpperCase() === 'FRESH' &&
+                   cleanStr(itemCode) === cleanedTarget) {
+                    totalOut += itemQty;
+                }
+
+                // Consume BOM components when a finished model is dispatched from FRESH pool.
+                if(String(item.pool || '').trim().toUpperCase() === 'FRESH') {
+                    const mainItemBOM = bomFormulaList.find(b => b && cleanStr(b.mainCode) === cleanStr(itemCode));
+                    if(mainItemBOM && mainItemBOM.accessories) {
+                        safeConvertToArray(mainItemBOM.accessories).forEach(acc => {
+                            if(acc && cleanStr(acc.code) === cleanedTarget) {
+                                totalOut += (parseFloat(acc.qty) || 0) * itemQty;
+                            }
+                        });
+                    }
+                }
+            });
+        });
+
+        // Master Ledger formula: Fresh Inward - Gate Out + Direct Fresh Adjustments
+        return totalIn - totalOut + totalDirectAdjustment;
     }
 
     document.getElementById('productionPlannerForm').addEventListener('submit', function(e) {
