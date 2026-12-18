@@ -181,7 +181,8 @@
 
     let stockData = []; 
     let gateoutData = [];
-    let reworkStockData = []; 
+    let reworkStockData = [];
+    let productionData = [];
     let bomFormulaList = []; 
     let masterCatalog = JSON.parse(localStorage.getItem('systemMasterCatalog')) || {};
     let activeDeleteRowIdx = null; 
@@ -205,6 +206,7 @@
     database.ref('bomMasterData').on('value', snapshot => { bomFormulaList = safeConvertToArray(snapshot.val()); });
     database.ref('freshStockVouchers').on('value', snapshot => { stockData = safeConvertToArray(snapshot.val()); renderTable(); });
     database.ref('reworkStockVouchers').on('value', snapshot => { reworkStockData = safeConvertToArray(snapshot.val()); renderTable(); });
+    database.ref('productionVouchers').on('value', snapshot => { productionData = safeConvertToArray(snapshot.val()); renderTable(); });
 
     database.ref('systemMasterCatalogFlat').on('value', (snapshot) => {
         flatPOList = [];
@@ -312,10 +314,21 @@
         gateoutData.forEach(g => {
             if(!g || (skipFbKey && g.fbKey === skipFbKey)) return;
             let items = safeConvertToArray(g.gridItems);
-            items.forEach(item => { 
+            items.forEach(item => {
                 if(!item) return;
                 let outCode = item.code || item.modelCode || "";
                 if(item.pool === 'FRESH' && cleanStr(outCode) === cleanedTarget) { totalOut += parseFloat(item.qty || 0); }
+            });
+        });
+
+        // Production completion adds finished goods and consumes BOM components.
+        productionData.forEach(v => {
+            if (!v || v.cancelled) return;
+            if (cleanStr(v.mainCode) === cleanedTarget) totalIn += parseFloat(v.completedQty) || 0;
+            safeConvertToArray(v.componentsConsumed).forEach(component => {
+                if (component && cleanStr(component.code) === cleanedTarget) {
+                    totalOut += parseFloat(component.qty) || 0;
+                }
             });
         });
         return (totalIn - totalOut);
