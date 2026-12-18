@@ -109,7 +109,7 @@
 
     <!-- 2. FRESH STOCK TAB -->
     <div id="freshTab" class="ledger-tab-view" style="display: none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#15803d;">📦 Fresh Stock Ledger (Inward - Gate Out - Direct Adj = Live Stock)</h4><button type="button" class="btn-excel" onclick="exportLedgerExcel('freshLedgerBody', 'Fresh_Stock_Ledger')">⬇ Download Excel</button></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#15803d;">📦 Fresh Stock Ledger (Inward - Gate Out - Direct Adj = Live Stock)</h4><button type="button" class="btn-excel" onclick="exportSelectedItemHistory('FRESH')">⬇ Download Selected Item Full History</button></div>
         <div class="table-responsive">
             <table class="stock-table">
                 <thead>
@@ -132,7 +132,7 @@
 
     <!-- 3. REWORK POOL TAB -->
     <div id="reworkTab" class="ledger-tab-view" style="display: none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#a16207;">🛠️ Rework Pool Ledger (Rework Gate In - Rework Out = Balance)</h4><button type="button" class="btn-excel" onclick="exportLedgerExcel('reworkLedgerBody', 'Rework_Stock_Ledger')">⬇ Download Excel</button></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><h4 style="margin:5px 0; color:#a16207;">🛠️ Rework Pool Ledger (Rework Gate In - Rework Out = Balance)</h4><button type="button" class="btn-excel" onclick="exportSelectedItemHistory('REWORK')">⬇ Download Selected Item Full History</button></div>
         <div class="table-responsive">
             <table class="stock-table">
                 <thead>
@@ -198,6 +198,91 @@
         productionData = snap.val() || {};
         renderCurrentTab();
     });
+
+    // Export complete transaction history for only the item rows selected by checkbox.
+    function exportSelectedItemHistory(pool) {
+        const tabId = pool === 'FRESH' ? 'freshTab' : 'reworkTab';
+        const selected = Array.from(document.querySelectorAll(`#${tabId} .stock-row-checkbox:checked`))
+            .map(el => String(el.value || '').trim().toUpperCase());
+        if (!selected.length) {
+            alert('Pehle list me jis item ka poora history chahiye, uske checkbox par tick karein.');
+            return;
+        }
+        const norm = s => String(s || '').replace(/[\s\-_]/g, '').toUpperCase();
+        const wanted = new Set(selected.map(norm));
+        const rows = [];
+        const add = (v, item, direction, qty, source, poolName) => {
+            const parsed = parseGridItem(item || {});
+            if (!parsed.code || !wanted.has(norm(parsed.code))) return;
+            const d = (v && (v.date || v.gateOutDate || v.billDate || v.productionDate)) || '';
+            rows.push({
+                'Date': d,
+                'Transaction Type': source,
+                'Voucher / Challan No': (v && (v.gateEntryNo || v.gateOutNo || v.voucherNo || v.billNo || v.poNo || v.challanNo)) || '',
+                'Party / Department': (v && (v.partyName || v.companyName || v.vendorName || v.department)) || '',
+                'Item Code': parsed.code,
+                'Item Description': parsed.name,
+                'Pool': poolName || '',
+                'Movement': direction,
+                'Quantity (NOS)': Math.abs(Number(qty) || 0),
+                'Remarks': (v && (v.dispatch || v.remarks || v.narration || v.remark)) || ''
+            });
+        };
+        const eachItems = v => {
+            let arr = v && (v.gridItems || v.items);
+            if (!arr && v) arr = [{ modelCode:v.modelCode, modelName:v.modelName, itemShort:v.itemShort, itemName:v.itemName, qty:v.qty, receiveQty:v.receiveQty }];
+            return Array.isArray(arr) ? arr : Object.values(arr || {});
+        };
+
+        if (pool === 'FRESH') {
+            Object.values(freshData).forEach(v => {
+                if (!v) return;
+                eachItems(v).forEach(i => add(v, i, 'IN', parseGridItem(i).qty, 'Fresh Inward', 'FRESH'));
+            });
+            Object.values(gateoutData).forEach(v => {
+                if (!v) return;
+                eachItems(v).forEach(i => add(v, i, 'OUT', parseGridItem(i).qty, 'Gate Out / BOM Consumption', 'FRESH'));
+            });
+            Object.values(reworkData).forEach(v => {
+                if (!v) return;
+                eachItems(v).forEach(i => {
+                    if (String(i.pool || 'REWORK').toUpperCase() !== 'FRESH') return;
+                    const q = parseGridItem(i).qty;
+                    const out = i.adjType === 'OUT' || q < 0;
+                    add(v, i, out ? 'OUT' : 'IN', q, 'Direct Stock Adjustment', 'FRESH');
+                });
+            });
+            Object.values(productionData).forEach(v => {
+                if (!v || v.cancelled) return;
+                if (v.mainCode) add(v, {code:v.mainCode, name:v.mainName, qty:v.completedQty}, 'IN', v.completedQty, 'Production Finished Goods Inward', 'FRESH');
+                const comps = Array.isArray(v.componentsConsumed) ? v.componentsConsumed : Object.values(v.componentsConsumed || {});
+                comps.forEach(c => add(v, {code:c.code, name:c.name, qty:c.qty}, 'OUT', c.qty, 'Production BOM Consumption', 'FRESH'));
+            });
+        } else {
+            Object.values(reworkData).forEach(v => {
+                if (!v) return;
+                eachItems(v).forEach(i => {
+                    if (String(i.pool || 'REWORK').toUpperCase() !== 'REWORK') return;
+                    const q = parseGridItem(i).qty;
+                    const out = i.adjType === 'OUT' || q < 0;
+                    add(v, i, out ? 'OUT' : 'IN', q, v.isDirectStock ? 'Direct Stock Adjustment' : 'Rework Gate In', 'REWORK');
+                });
+            });
+        }
+        if (!rows.length) {
+            alert('Selected item ke liye koi transaction history nahi mili.');
+            return;
+        }
+        rows.sort((a,b) => String(a.Date).localeCompare(String(b.Date)));
+        const cols = Object.keys(rows[0]);
+        const esc = x => String(x == null ? '' : x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        const table = `<table border="1"><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+        const html = `\ufeff<html><head><meta charset="UTF-8"></head><body><h3>${pool} Item Transaction History</h3>${table}</body></html>`;
+        const blob = new Blob([html], {type:'application/vnd.ms-excel;charset=utf-8;'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href=url; a.download=`${pool}_Selected_Item_Full_History_${new Date().toISOString().slice(0,10)}.xls`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
 
     // Export the currently rendered ledger rows (including the active search filter) to Excel-compatible .xls
     function exportLedgerExcel(tbodyId, fileBaseName) {
