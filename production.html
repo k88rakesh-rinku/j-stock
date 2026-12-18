@@ -95,6 +95,27 @@
         <div id="infoSummary" class="info-summary-box"></div>
     </div>
 
+    <div id="productionCompletionCard" class="planner-card" style="display:none; background:#f0fdf4; border-color:#86efac;">
+        <h4 style="margin:0 0 12px 0; color:#166534;">✅ Production Completion Entry</h4>
+        <p style="font-size:13px; color:#475569;">BOM के अनुसार Raw Material consume होगा और तैयार Main Model का Finished Stock बढ़ेगा।</p>
+        <div style="display:flex; gap:15px; flex-wrap:wrap; align-items:flex-end;">
+            <div class="form-group" style="min-width:170px;">
+                <label>Production Date <span>*</span></label>
+                <input type="date" id="productionDate" required>
+            </div>
+            <div class="form-group" style="min-width:170px;">
+                <label>Completed Qty (NOS) <span>*</span></label>
+                <input type="number" id="completedProductionQty" min="1" step="0.001" required style="padding:8px; width:100%; box-sizing:border-box;">
+            </div>
+            <div class="form-group" style="flex:1; min-width:220px;">
+                <label>Remarks</label>
+                <input type="text" id="productionRemarks" placeholder="Optional remarks" style="padding:8px; width:100%; box-sizing:border-box;">
+            </div>
+            <button type="button" id="btnSaveProduction" class="btn-check-plan" style="background:#15803d;" onclick="saveCompletedProduction()">💾 Save Completed Production</button>
+        </div>
+        <div id="productionSaveMessage" style="margin-top:10px; font-size:13px;"></div>
+    </div>
+
     <div class="table-responsive" style="margin-top: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 10px;">
             <h3 id="reportTitle" style="color:#1e3a8a; margin: 0;">📋 Required Components & Live Shortage Status Report</h3>
@@ -127,6 +148,18 @@
             </tbody>
         </table>
     </div>
+
+    <div style="margin-top:30px;">
+        <h3 style="color:#1e3a8a;">📚 Production Completion History</h3>
+        <div class="table-responsive">
+            <table class="history-table">
+                <thead style="background:#475569;color:white;">
+                    <tr><th>Date</th><th>Production Voucher</th><th>Main Model Code</th><th>Completed Qty</th><th>Remarks</th></tr>
+                </thead>
+                <tbody id="productionHistoryBody"><tr><td colspan="5" style="text-align:center;">Loading production history...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 <script>
@@ -135,7 +168,7 @@
         databaseURL: "https://gvm-stock-control-default-rtdb.firebaseio.com",
         projectId: "gvm-stock-control"
     };
-    firebase.initializeApp(firebaseConfig);
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
     const database = firebase.database();
 
     const session = JSON.parse(localStorage.getItem('activeSession'));
@@ -145,6 +178,7 @@
     let stockData = []; 
     let gateoutData = [];
     let directAdjustmentData = [];
+    let productionData = [];
     let bomFormulaList = []; 
     let masterCatalog = JSON.parse(localStorage.getItem('systemMasterCatalog')) || {};
     let calculatedGridDataset = []; 
@@ -184,6 +218,23 @@
     database.ref('reworkStockVouchers').on('value', (snapshot) => {
         directAdjustmentData = safeConvertToArray(snapshot.val());
     });
+
+    database.ref('productionVouchers').on('value', (snapshot) => {
+        const raw = snapshot.val() || {};
+        productionData = Object.keys(raw).map(key => ({ firebaseKey: key, ...raw[key] })).filter(v => v && !v.cancelled);
+        renderProductionHistory();
+    });
+
+    function renderProductionHistory() {
+        const body = document.getElementById('productionHistoryBody');
+        if (!body) return;
+        const rows = [...productionData].sort((a,b) => String(b.date || '').localeCompare(String(a.date || '')));
+        if (!rows.length) {
+            body.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:12px;">No production entries found.</td></tr>';
+            return;
+        }
+        body.innerHTML = rows.map(v => `<tr><td>${v.date || '-'}</td><td>${v.voucherNo || '-'}</td><td><b>${v.mainCode || '-'}</b></td><td>${formatCleanQty(v.completedQty || 0)} NOS</td><td>${v.remarks || '-'}</td></tr>`).join('');
+    }
 
     function autoFillProdModelName() {
         let code = cleanStr(document.getElementById('prodMainCode').value);
@@ -264,7 +315,20 @@
             });
         });
 
-        // Master Ledger formula: Fresh Inward - Gate Out + Direct Fresh Adjustments
+        // 4. Production vouchers: finished goods add to stock; BOM components are consumed.
+        productionData.forEach(v => {
+            if (!v) return;
+            if (cleanStr(v.mainCode) === cleanedTarget) {
+                totalIn += parseFloat(v.completedQty) || 0;
+            }
+            safeConvertToArray(v.componentsConsumed).forEach(component => {
+                if (component && cleanStr(component.code) === cleanedTarget) {
+                    totalOut += parseFloat(component.qty) || 0;
+                }
+            });
+        });
+
+        // Master Ledger formula: Fresh Inward - Gate Out - Production BOM Consumption + Direct Adjustments
         return totalIn - totalOut + totalDirectAdjustment;
     }
 
@@ -286,6 +350,7 @@
             summaryBox.style.display = 'none';
             btnActionDiv.style.display = 'none';
             filterBarSection.style.display = 'none';
+            document.getElementById('productionCompletionCard').style.display = 'none';
             return;
         }
 
@@ -295,6 +360,7 @@
             summaryBox.style.display = 'none';
             btnActionDiv.style.display = 'none';
             filterBarSection.style.display = 'none';
+            document.getElementById('productionCompletionCard').style.display = 'none';
             return;
         }
 
@@ -331,17 +397,90 @@
         renderPlannerRows(calculatedGridDataset); // रेंडर ग्रिड रोज
 
         if(totalShortageItemsCount === 0) {
+            document.getElementById('productionCompletionCard').style.display = 'block';
+            document.getElementById('completedProductionQty').value = batchQty;
+            document.getElementById('productionDate').value = new Date().toISOString().slice(0,10);
+            document.getElementById('productionSaveMessage').innerText = '';
             summaryBox.innerHTML = `<b>PRODUCTION FEASIBLE:</b> All linked BOM components are fully available in live stock room for building <b>${formatCleanQty(batchQty)} Sets</b> of <b>${targetCode}</b>. You can proceed with manufacturing.`;
             summaryBox.style.background = '#f0fdf4';
             summaryBox.style.borderColor = '#bbf7d0';
             summaryBox.style.color = '#15803d';
         } else {
+            document.getElementById('productionCompletionCard').style.display = 'none';
             summaryBox.innerHTML = `<b>SHORTAGE DETECTED:</b> Out of ${calculatedGridDataset.length} required components, <b>${totalShortageItemsCount} items are falling short</b> in store room! Please check shortage status lines below and issue purchase PO packets to vendors.`;
             summaryBox.style.background = '#fdf2f2';
             summaryBox.style.borderColor = '#fecaca';
             summaryBox.style.color = '#b91c1c';
         }
     });
+
+    async function saveCompletedProduction() {
+        const btn = document.getElementById('btnSaveProduction');
+        const msg = document.getElementById('productionSaveMessage');
+        const mainCode = document.getElementById('prodMainCode').value.trim().toUpperCase();
+        const completedQty = parseFloat(document.getElementById('completedProductionQty').value) || 0;
+        const date = document.getElementById('productionDate').value;
+        const remarks = document.getElementById('productionRemarks').value.trim().toUpperCase();
+        const bom = bomFormulaList.find(b => b && cleanStr(b.mainCode) === cleanStr(mainCode));
+        if (!bom || !date || completedQty <= 0) {
+            alert('Please enter a valid production date and completed quantity, and confirm the BOM.');
+            return;
+        }
+        const accessories = safeConvertToArray(bom.accessories);
+        if (!accessories.length) {
+            alert('BOM components are missing. Production cannot be saved.');
+            return;
+        }
+
+        // Re-check the latest stock immediately before saving.
+        const consumed = [];
+        for (const acc of accessories) {
+            if (!acc) continue;
+            const required = (parseFloat(acc.qty) || 0) * completedQty;
+            const available = calculateLiveFreshStock(acc.code);
+            if (available < required) {
+                alert(`Stock shortage for ${acc.code}. Required: ${formatCleanQty(required)}, Available: ${formatCleanQty(available)}. Refresh the plan before saving.`);
+                return;
+            }
+            consumed.push({ code: String(acc.code || '').trim().toUpperCase(), name: acc.name || '', qty: required, unit: acc.unit || 'NOS' });
+        }
+        if (!consumed.length) {
+            alert('No valid BOM components found.');
+            return;
+        }
+        if (!confirm(`Confirm Production Completion?\n\nMain Code: ${mainCode}\nCompleted Qty: ${formatCleanQty(completedQty)} NOS\nRaw material will be consumed as per BOM and finished stock will increase.`)) return;
+
+        btn.disabled = true;
+        btn.innerText = 'Saving Production...';
+        msg.style.color = '#475569';
+        msg.innerText = 'Saving production voucher...';
+        try {
+            const ref = database.ref('productionVouchers').push();
+            const voucher = {
+                voucherNo: 'GVM-PROD-' + Date.now(),
+                date,
+                mainCode,
+                mainName: document.getElementById('prodMainName').value || '',
+                completedQty,
+                remarks,
+                componentsConsumed: consumed,
+                createdAt: firebase.database.ServerValue.TIMESTAMP,
+                createdBy: (session && (session.username || session.name || session.user)) || 'SYSTEM'
+            };
+            await ref.set(voucher);
+            msg.style.color = '#166534';
+            msg.innerText = `Production saved successfully. ${formatCleanQty(completedQty)} NOS added to ${mainCode}; BOM components consumed.`;
+            alert('Production Completion saved successfully!');
+            document.getElementById('productionCompletionCard').style.display = 'none';
+        } catch (err) {
+            msg.style.color = '#b91c1c';
+            msg.innerText = 'Save failed: ' + err.message;
+            alert('Production save failed: ' + err.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerText = '💾 Save Completed Production';
+        }
+    }
 
     // 🌟 नया जोड़ा: रेंडर और फ़िल्टर इंजन गियर
     function renderPlannerRows(dataset) {
